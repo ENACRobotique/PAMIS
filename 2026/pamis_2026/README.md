@@ -2,6 +2,8 @@
 
 Carte basée sur un ESP32-S3.
 
+- [Documentation du composant stepper et calcul de la rampe d'accélération](components/stepper/README.md)
+
 - [ESP-IDF installation Guide](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/get-started/linux-setup.html)
 
 # Configuration
