@@ -139,7 +139,7 @@ esp_err_t Stepper::runPos(int32_t nb_steps)
     if (ctrl.status == DISABLED) { // if motor is disabled, enable it
         enableMotor();
     }
-
+    ctrl.cur_mode = POSITION;
     ctrl.status = ACC;
     setDir(nb_steps < 0); // set CCW if <0, else set CW
 
@@ -206,6 +206,100 @@ esp_err_t Stepper::runPosMm(int32_t relative)
     return runPos((int32_t)steps);
 }
 
+esp_err_t Stepper::runSpeedMm(double speed_mm_s)
+{
+    const double steps_per_mm = ctrl.stepsPerMm;
+    const double steps_per_second = fabs(speed_mm_s) * steps_per_mm;
+    if (!isfinite(steps_per_second) || steps_per_mm <= 0.0 ||
+        (speed_mm_s != 0.0 && steps_per_second == 0.0)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    const bool reverse = speed_mm_s < 0.0;
+    const double acceleration = ctrl.acc;
+    // A zero target period is the request to brake to rest.
+    const uint32_t target_period = steps_per_second == 0.0
+        ? 0 : periodToFixed(TIMER_F / steps_per_second);
+    const uint32_t initial_period = target_period == 0 ? 0 : periodToFixed(
+        INITIAL_PERIOD_CORRECTION * sqrt(2.0 / acceleration) * TIMER_F);
+
+    portENTER_CRITICAL(&control_lock);
+    if (ctrl.status > IDLE) {
+        if (ctrl.cur_mode != VELOCITY) {
+            portEXIT_CRITICAL(&control_lock);
+            return ESP_ERR_NOT_SUPPORTED;
+        }
+
+        // Brake in the current direction before applying an opposite command.
+        const bool restart = ctrl.waiting_to_restart ||
+            (target_period != 0 && reverse != ctrl.dir);
+        ctrl.restart_period = restart ? target_period : 0;
+        if (ctrl.restart_period != 0) {
+            ctrl.restart_initial_period = initial_period;
+            ctrl.restart_dir = reverse;
+        }
+
+        const uint32_t active_target = restart ? 0 : target_period;
+        if (active_target != ctrl.T_min) {
+            if (ctrl.status == COAST) {
+                // Recover the ramp index from the current speed at the plateau.
+                const double speed = (double)TIMER_F * PERIOD_SCALE / ctrl.T;
+                const double ramp_steps = speed * speed / (2.0 * acceleration);
+                constexpr uint32_t max_index = (UINT32_MAX - 1U) / 4U;
+                if (ramp_steps >= max_index) {
+                    ctrl.n = max_index;
+                } else if (ramp_steps < 1.0) {
+                    ctrl.n = 1;
+                } else {
+                    ctrl.n = static_cast<uint32_t>(ramp_steps);
+                }
+            }
+            ctrl.T_min = active_target;
+        }
+        portEXIT_CRITICAL(&control_lock);
+        return ESP_OK;
+    }
+    portEXIT_CRITICAL(&control_lock);
+
+    if (target_period == 0) {
+        return ESP_OK;
+    }
+
+    if (ctrl.status == DISABLED) {
+        enableMotor();
+    }
+
+    setDir(reverse);
+    xSemaphoreTake(bsem, 0);
+
+    ctrl.restart_period = 0;
+    ctrl.waiting_to_restart = false;
+    ctrl.T_min = target_period;
+    ctrl.T = initial_period < target_period ? target_period : initial_period;
+    ctrl.n = 1;
+    alarm_cfg.alarm_count = F(ctrl.T);
+
+    esp_err_t err = gptimer_set_raw_count(timer_handle, 0);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    err = gptimer_set_alarm_action(timer_handle, &alarm_cfg);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    // L'interruption doit voir le mode et l'état dès la première alarme.
+    ctrl.cur_mode = VELOCITY;
+    ctrl.status = ctrl.T > ctrl.T_min ? ACC : COAST;
+
+    err = gptimer_start(timer_handle);
+    if (err != ESP_OK) {
+        ctrl.status = IDLE;
+    }
+
+    return err;
+}
 
 void Stepper::setSpeedMm(double speed, double acc)
 {
@@ -297,6 +391,8 @@ bool Stepper::emergencyStopLocked()
     gptimer_stop(timer_handle); // stop the timer
     ctrl.status = IDLE;
     ctrl.steps_done = 0;
+    ctrl.restart_period = 0;
+    ctrl.waiting_to_restart = false;
     gpio_set_level((gpio_num_t)conf.stepPin, 0);
     return true;
 }
@@ -323,27 +419,61 @@ bool Stepper::xISR(gptimer_t *timer, const gptimer_alarm_event_data_t *data)
         portEXIT_CRITICAL_ISR(&control_lock);
         return 0;
     }
-    gpio_ll_set_level(&GPIO, conf.stepPin, 1);
-    
-    // add one step
-    ctrl.steps_done++;
+    const bool velocity_mode = ctrl.cur_mode == VELOCITY;
+    const bool waiting_to_restart = velocity_mode && ctrl.waiting_to_restart;
 
-    // update current position
-    if (ctrl.dir == CW)
-    {
-        currentPos++;
+    //Restarts the wheel after direction change (only in velocity_mode)
+    if (waiting_to_restart && ctrl.restart_period != 0) {
+        // The last braking pulse has ended. Set DIR before scheduling the next STEP.
+        ctrl.dir = ctrl.restart_dir;
+        gpio_ll_set_level(&GPIO, conf.dirPin, ctrl.dir);
+        ctrl.T_min = ctrl.restart_period;
+        // Use the startup period unless the requested speed is already slower.
+        ctrl.T = ctrl.restart_initial_period < ctrl.T_min
+            ? ctrl.T_min : ctrl.restart_initial_period;
+        ctrl.n = 1;
+        ctrl.status = ctrl.T > ctrl.T_min ? ACC : COAST;
+        ctrl.restart_period = 0;
+        ctrl.waiting_to_restart = false;
+
+        alarm_cfg.alarm_count = F(ctrl.T);
+        gptimer_set_alarm_action(timer_handle, &alarm_cfg);
+        portEXIT_CRITICAL_ISR(&control_lock);
+        return false;
     }
-    else
-    {
-        currentPos--;
+
+    // Only count position when this alarm emits a STEP pulse.
+    if (!waiting_to_restart) {
+        gpio_ll_set_level(&GPIO, conf.stepPin, 1);
+        if (ctrl.dir == CW) {
+            currentPos++;
+        } else {
+            currentPos--;
+        }
+        if (!velocity_mode) {
+            ctrl.steps_done++;
+        }
     }
 
+    // Velocity mode finishes at the end of braking or after a canceled restart.
+    const bool finished = velocity_mode
+        ? waiting_to_restart || (ctrl.T_min == 0 && ctrl.n <= 1)
+        : ctrl.steps_done >= ctrl.steps_total;
+    if (finished) {
+        //Handles handles the last braking pulse before a reversal.
+        if (velocity_mode && ctrl.restart_period != 0) {
+            // Leave STEP low for one period before changing DIR.
+            gpio_ll_set_level(&GPIO, conf.stepPin, 0);
+            ctrl.waiting_to_restart = true;
+            ctrl.status = DEC;
+            portEXIT_CRITICAL_ISR(&control_lock);
+            return false;
+        }
 
-    // There is no next period to calculate after the final pulse.
-    if (ctrl.steps_done >= ctrl.steps_total) {
         gptimer_stop(timer_handle);
         ctrl.status = IDLE;
         ctrl.steps_done = 0;
+        ctrl.waiting_to_restart = false;
         gpio_ll_set_level(&GPIO, conf.stepPin, 0);
         BaseType_t task_woken = pdFALSE;
         xSemaphoreGiveFromISR(bsem, &task_woken);
@@ -351,11 +481,17 @@ bool Stepper::xISR(gptimer_t *timer, const gptimer_alarm_event_data_t *data)
         return task_woken == pdTRUE;    // return true if some other task was waiting on the semaphore
     }
 
-    uint32_t steps_left = ctrl.steps_total - ctrl.steps_done;
-
-    // Select the next pulse's phase before updating its period.
+    if (velocity_mode) {
+        if (ctrl.T_min == 0 || ctrl.T < ctrl.T_min) {
+            ctrl.status = DEC;
+        } else if (ctrl.T > ctrl.T_min) {
+            ctrl.status = ACC;
+        } else {
+            ctrl.status = COAST;
+        }
+    } else if (ctrl.status == ACC || ctrl.status == COAST) {
     // Preserve DEC when braking was requested by stop().
-    if (ctrl.status == ACC || ctrl.status == COAST) {
+        const uint32_t steps_left = ctrl.steps_total - ctrl.steps_done;
         if (steps_left <= ctrl.n_ramp) {
             ctrl.status = DEC;
         } else if (ctrl.steps_done >= ctrl.n_ramp) {
@@ -371,7 +507,9 @@ bool Stepper::xISR(gptimer_t *timer, const gptimer_alarm_event_data_t *data)
         if (ctrl.T < ctrl.T_min) {
             ctrl.T = ctrl.T_min;
         }
+        if (ctrl.n < (UINT32_MAX - 1U) / 4U) {
         ctrl.n++;
+        }
         break;
 
     case DEC: {
@@ -381,6 +519,9 @@ bool Stepper::xISR(gptimer_t *timer, const gptimer_alarm_event_data_t *data)
             ctrl.T = PERIOD_MAX;
         } else {
             ctrl.T = period + delta;
+        }
+        if (velocity_mode && ctrl.T_min != 0 && ctrl.T > ctrl.T_min) {
+            ctrl.T = ctrl.T_min;
         }
         if (ctrl.n > 0) {
             ctrl.n--;
@@ -413,6 +554,11 @@ float Stepper::stop(double braking_distance) {
     // relative to the pulse ISR.
     portENTER_CRITICAL(&control_lock);
     if (ctrl.status <= IDLE) {
+        portEXIT_CRITICAL(&control_lock);
+        return 0;
+    }
+    if (ctrl.cur_mode == VELOCITY) {
+        ctrl.restart_period = 0;
         portEXIT_CRITICAL(&control_lock);
         return 0;
     }

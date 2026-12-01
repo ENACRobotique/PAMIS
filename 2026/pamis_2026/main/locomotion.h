@@ -49,6 +49,8 @@ public:
     void abortTrajectory();
     void pauseTrajectory();
     void enableSteppers(bool enable);
+    void setLeftSpeedMm(double speed_mm_s, double acceleration_mm_s2);
+    void setRightSpeedMm(double speed_mm_s, double acceleration_mm_s2);
 
     bool moving();
 

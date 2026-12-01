@@ -138,6 +138,28 @@
 
         }
 
+        #drive_joystick {
+            touch-action: none;
+            user-select: none;
+            cursor: grab;
+        }
+
+        #drive_joystick:active {
+            cursor: grabbing;
+        }
+
+        #drive_thumb {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 56px;
+            height: 56px;
+            border-radius: 50%;
+            background: #00c853;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+        }
+
         .dpad .btn {
             position: absolute;
             width: 60px;
@@ -262,6 +284,20 @@
                 </label>
                 <button id="set_strat_button" class="btn-send">Nouvelle Strat</button>
             </div>
+            <section class="card">
+                <h2>Joystick</h2>
+                <label class="state">Vitesse maximale (mm/s)
+                    <input id="drive_speed" type="number" min="0" step="any" value="200">
+                </label>
+                <label class="state">Accélération (mm/s²)
+                    <input id="drive_acceleration" type="number" min="0" step="any" value="500">
+                </label>
+                <p>Glissez pour rouler. Relâchez pour freiner.</p>
+                <div id="drive_joystick" class="dpad">
+                    <div id="drive_thumb"></div>
+                </div>
+                <p id="drive_status" role="status"></p>
+            </section>
             <button id="btn_rf">⬈</button>
             <div class="dpad">
                 <button id="btn_fw" class="btn up">▲</button>
@@ -322,8 +358,96 @@
                 document.getElementById('strat_id').value = obj["strat_id"];
             }
         }
+        function initDriveJoystick() {
+            //is a ratio of horizontal to vertical displacement.
+            //Increase straightTolerance -> increase deadzone around top and bottom(for translating the robot)
+            // atan(0.2) ~ 11°
+            const straightTolerance = 0.2;
+            //Increase spinTolerance -> increase deadzone around left and right for rotation
+            const spinTolerance = 0.2;
+            //Diagonal steering uses 15% of its previous strength
+            // Lower it so the robot goes in a straighter direction when in a quadrant
+            const steeringGain = 0.5;
+            const pad = document.getElementById('drive_joystick');
+            const thumb = document.getElementById('drive_thumb');
+            const status = document.getElementById('drive_status');
+            let pointer = null, timer;
+            let maxSpeed, acceleration, left, right, lastLeft, lastRight;
+
+            function sendSpeeds() {
+                if (websocket.readyState !== WebSocket.OPEN) {
+                    stop();
+                    status.textContent = 'Le robot est déconnecté.';
+                    return;
+                }
+                if (left === lastLeft && right === lastRight) return;
+                websocket.send(`set_left_speed|${left}|${acceleration}`);
+                websocket.send(`set_right_speed|${right}|${acceleration}`);
+                lastLeft = left;
+                lastRight = right;
+            }
+
+            function update(event) {
+                if (event.pointerId !== pointer) return;
+                const rect = pad.getBoundingClientRect();
+                const radius = (rect.width - thumb.offsetWidth) / 2;
+                const dx = event.clientX - rect.left - rect.width / 2;
+                const dy = event.clientY - rect.top - rect.height / 2;
+                const scale = Math.max(radius, Math.hypot(dx, dy));
+                let turn = Math.abs(dx) <= Math.abs(dy) * straightTolerance ? 0 : dx / scale;
+                const forward = Math.abs(dy) <= Math.abs(dx) * spinTolerance ? 0 : -dy / scale;
+                thumb.style.translate = `${turn * radius}px ${-forward * radius}px`;
+                const speed = Math.hypot(forward, turn) < 0.08 ? 0 : maxSpeed;
+                if (forward) turn *= Math.abs(forward) * steeringGain;
+                const limit = Math.max(1, Math.abs(forward) + Math.abs(turn));
+                left = Math.trunc(speed * (forward + turn) / limit);
+                right = Math.trunc(speed * (forward - turn) / limit);
+            }
+
+            function stop() {
+                if (pointer === null) return;
+                const released = pointer;
+                pointer = null;
+                clearInterval(timer);
+                if (pad.hasPointerCapture(released)) pad.releasePointerCapture(released);
+                thumb.style.translate = '';
+                left = right = 0;
+                if (websocket.readyState === WebSocket.OPEN) sendSpeeds();
+            }
+
+            pad.addEventListener('pointerdown', (event) => {
+                if (pointer !== null || event.button !== 0) return;
+                maxSpeed = document.getElementById('drive_speed').valueAsNumber;
+                acceleration = document.getElementById('drive_acceleration').valueAsNumber;
+                if (!Number.isFinite(maxSpeed) || maxSpeed <= 0 ||
+                    !Number.isFinite(acceleration) || acceleration <= 0) {
+                    status.textContent = 'Vitesse et accélération positives requises.';
+                    return;
+                }
+                if (websocket.readyState !== WebSocket.OPEN) {
+                    status.textContent = 'Le robot est déconnecté.';
+                    return;
+                }
+                status.textContent = '';
+                lastLeft = lastRight = undefined;
+                pointer = event.pointerId;
+                pad.setPointerCapture(pointer);
+                update(event);
+                sendSpeeds();
+                timer = setInterval(sendSpeeds, 50);
+            });
+            pad.addEventListener('pointermove', update);
+            for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+                pad.addEventListener(type, (event) => {
+                    if (event.pointerId === pointer) stop();
+                });
+            }
+            window.addEventListener('blur', stop);
+            window.addEventListener('pagehide', stop);
+        }
         function onLoad(event) {
             initWebSocket();
+            initDriveJoystick();
             const btn_en = document.getElementById('btn_en');
             document.getElementById('btn_fw').addEventListener('click', () => {
                 websocket.send('forward');

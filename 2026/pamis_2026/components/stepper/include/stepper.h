@@ -14,6 +14,15 @@
 
 #define TIMER_F 1000000ULL
 
+/*
+1. Implémenter le mode vitesse dans Stepper. Ajouter un champ mode avec POSITION et VELOCITY, puis une commande runSpeedMm(double vitesse). Dans xISR(), partager la génération des impulsions et le comptage de la position. En mode position, garder la rampe actuelle et l’arrêt au dernier pas. En mode vitesse, piloter l’intervalle entre les impulsions à partir de la consigne et continuer tant qu’un déplacement est demandé.
+2. Faire varier la vitesse pendant le mouvement. Un nouvel appel à runSpeedMm() met à jour la consigne sous control_lock. À partir de la période courante, l’interruption accélère ou ralentit progressivement selon l’accélération configurée. Une fois la consigne atteinte, elle garde la période constante.
+3. Gérer l’arrêt et l’inversion de sens. Une consigne nulle déclenche le freinage jusqu’à l’arrêt. Une consigne de signe opposé déclenche un freinage, puis un changement de DIR avant le redémarrage. Adapter stop() au mode vitesse et garder emergencyStop() comme arrêt immédiat des impulsions.
+4. Définir le passage entre les modes. Pour la première version, accepter le changement de mode quand le moteur est à l’arrêt. Un appel à runPosMm() sélectionne le mode position et un appel à runSpeedMm() sélectionne le mode vitesse. Si l’autre mode est déjà actif, renvoyer une erreur explicite.
+5. Relier les deux moteurs à Locomotion. Ajouter une commande qui transmet une vitesse signée à chaque roue. Vérifier que les deux roues peuvent accepter la commande avant de lancer une bascule de mode.
+6. Vérifier les comportements. Tester un déplacement à distance fixée, une montée et une baisse de consigne à chaud, un arrêt à zéro, une inversion et le refus d’une bascule pendant un déplacement. Sur le robot, vérifier l’espacement des impulsions STEP et le moment où DIR change.
+*/
+
 enum motor_status
 {
     DISABLED,
@@ -21,6 +30,11 @@ enum motor_status
     ACC,
     COAST,
     DEC
+};
+
+enum mode {
+    POSITION,
+    VELOCITY,
 };
 
 enum dir
@@ -59,6 +73,7 @@ typedef struct
     double v_max = 500;      // speed in step/s
     double acc = 1000;        // acceleration in step*second^-2
     uint8_t status = DISABLED;
+    mode cur_mode = POSITION;
     bool dir = CW;
     double stepsPerMm = 0; /** Steps per one milimiter, if the motor is performing linear movement */
     
@@ -66,6 +81,10 @@ typedef struct
     uint32_t n_ramp;     // nombre de pas prévu pour chacune des deux rampes
     uint32_t T;                 // période courante en ticks, format Q18.14
     uint32_t T_min;             // période minimale en ticks, format Q18.14
+    uint32_t restart_period = 0;
+    uint32_t restart_initial_period = 0;
+    bool restart_dir = CW;
+    bool waiting_to_restart = false;
 } ctrl_var_t;
 
 class Stepper
@@ -140,6 +159,11 @@ public:
      *  @param relative number of mm to run, negative is reverse; limited to 1000000 STEP pulses
      */
     esp_err_t runPosMm(int32_t relative);
+
+    /** @brief run motor at constant speed in mm/s
+     * @param speed_mm_s speed in mm/s
+     */
+    esp_err_t runSpeedMm(double speed_mm_s);
 
     /** @brief sets target speed and shared acceleration/deceleration
      *  @param speed speed mm*s^-1

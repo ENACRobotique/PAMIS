@@ -144,6 +144,30 @@ void Locomotion::_move(float d1, float d2)
 
 
 
+void Locomotion::setLeftSpeedMm(double speed_mm_s, double acceleration_mm_s2)
+{
+    if (speed_mm_s != 0.0) {
+        const double speed_magnitude = speed_mm_s < 0.0 ? -speed_mm_s : speed_mm_s;
+        step_left.setSpeedMm(speed_magnitude, acceleration_mm_s2);
+    }
+    const esp_err_t err = step_left.runSpeedMm(speed_mm_s);
+    if (err != ESP_OK) {
+        ESP_LOGW("Locomotion", "Left runSpeedMm failed: %s", esp_err_to_name(err));
+    }
+}
+
+void Locomotion::setRightSpeedMm(double speed_mm_s, double acceleration_mm_s2)
+{
+    if (speed_mm_s != 0.0) {
+        const double speed_magnitude = speed_mm_s < 0.0 ? -speed_mm_s : speed_mm_s;
+        step_right.setSpeedMm(speed_magnitude, acceleration_mm_s2);
+    }
+    const esp_err_t err = step_right.runSpeedMm(speed_mm_s);
+    if (err != ESP_OK) {
+        ESP_LOGW("Locomotion", "Right runSpeedMm failed: %s", esp_err_to_name(err));
+    }
+}
+
 void Locomotion::enableSteppers(bool enable)
 {
     if (enable)

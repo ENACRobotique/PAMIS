@@ -33,7 +33,8 @@ static const char *TAG = "WebSocket Server"; // TAG for debug
 #define LOW_RES_PNG_PATH "/spiffs/low_res.png"
 #define ROBOT_PNG_PATH "/spiffs/robot.png"
 
-char index_html[20000];
+char index_html[24000];
+static size_t index_html_size = 0;
 ssize_t low_res_size;
 char low_res_png[63000];
 ssize_t robot_size;
@@ -51,7 +52,7 @@ static void load_web_page_buffer(void)
 
     ESP_ERROR_CHECK(esp_vfs_spiffs_register(&conf));
 
-    memset((void *)index_html, 0, sizeof(index_html));
+    index_html_size = 0;
     struct stat st;
     if (stat(INDEX_HTML_PATH, &st))
     {
@@ -59,12 +60,26 @@ static void load_web_page_buffer(void)
         return;
     }
 
-    FILE *fp = fopen(INDEX_HTML_PATH, "r");
-    if (fread(index_html, st.st_size, 1, fp) == 0)
-    {
-        ESP_LOGE(TAG, "fread failed");
+    if (st.st_size <= 0 || static_cast<size_t>(st.st_size) > sizeof(index_html)) {
+        ESP_LOGE(TAG, "index.html size %ld is outside the HTML buffer capacity (%zu bytes)",
+                 static_cast<long>(st.st_size), sizeof(index_html));
+        return;
     }
+
+    FILE *fp = fopen(INDEX_HTML_PATH, "r");
+    if (fp == nullptr) {
+        ESP_LOGE(TAG, "Could not open index.html");
+        return;
+    }
+
+    const size_t expected_size = static_cast<size_t>(st.st_size);
+    const size_t read_size = fread(index_html, 1, expected_size, fp);
     fclose(fp);
+    if (read_size != expected_size) {
+        ESP_LOGE(TAG, "Could not read the entire index.html");
+        return;
+    }
+    index_html_size = read_size;
 
     stat(LOW_RES_PNG_PATH, &st);
     low_res_size = st.st_size;
@@ -84,8 +99,10 @@ static void load_web_page_buffer(void)
  */
 esp_err_t get_req_handler(httpd_req_t *req)
 {
-    int response = httpd_resp_send(req, index_html, HTTPD_RESP_USE_STRLEN);
-    return response;
+    if (index_html_size == 0) {
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "index.html unavailable");
+    }
+    return httpd_resp_send(req, index_html, index_html_size);
 }
 
 // GET on /low_res.png
@@ -185,6 +202,7 @@ void ws_async_send_robot_pos()
 
 static esp_err_t handle_wifi_credentials(httpd_ws_frame_t* ws_pkt);
 static esp_err_t handle_teleplot_server_info(httpd_ws_frame_t* ws_pkt);
+static esp_err_t handle_motor_speed(httpd_ws_frame_t* ws_pkt, bool left_motor);
 static esp_err_t handle_pami_config(httpd_ws_frame_t* ws_pkt); 
 static esp_err_t handle_strat_config(httpd_ws_frame_t* ws_pkt); 
 
@@ -229,6 +247,8 @@ static esp_err_t handle_ws_req(httpd_req_t *req)
             ws_pkt.payload[ws_pkt.len] = '\0';  // NULL terminate the string
             ESP_LOGI(TAG, "Got packet with message: %s", ws_pkt.payload);
 
+            const char *payload = reinterpret_cast<const char *>(ws_pkt.payload);
+
             if (strncmp((char *)ws_pkt.payload, "forward", ws_pkt.len) == 0) {
                 locomotion.move(300, 0);
             }
@@ -249,6 +269,12 @@ static esp_err_t handle_ws_req(httpd_req_t *req)
             }
             else if (strncmp((char *)ws_pkt.payload, "en_step", ws_pkt.len) == 0) {
                 locomotion.enableSteppers(true);
+            }
+            else if (strncmp(payload, "set_left_speed|", sizeof("set_left_speed|") - 1) == 0) {
+                ret = handle_motor_speed(&ws_pkt, true);
+            }
+            else if (strncmp(payload, "set_right_speed|", sizeof("set_right_speed|") - 1) == 0) {
+                ret = handle_motor_speed(&ws_pkt, false);
             }
             else if (strncmp((char *)ws_pkt.payload, "wifi?", ws_pkt.len) == 0) {
                 httpd_queue_work(req->handle, ws_async_send_wifi_ssid, NULL);
@@ -336,6 +362,36 @@ static esp_err_t handle_teleplot_server_info(httpd_ws_frame_t* ws_pkt)
         uint16_t teleplot_port = atoi(temp);
         write_u16_to_nvs("teleplot_port", teleplot_port);
         telelogs_init();
+    }
+    return ESP_OK;
+}
+
+/**
+ * "set_left_speed|speed|acceleration" or "set_right_speed|speed|acceleration"
+ */
+static esp_err_t handle_motor_speed(httpd_ws_frame_t* ws_pkt, bool left_motor)
+{
+    const char *payload = reinterpret_cast<const char *>(ws_pkt->payload);
+    const char *speed_text = strchr(payload, '|') + 1;
+    char *end = nullptr;
+    const double speed = strtod(speed_text, &end);
+    if (end == speed_text || *end != '|' || !std::isfinite(speed)) {
+        ESP_LOGW(TAG, "Invalid motor speed");
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    const char *acceleration_text = end + 1;
+    const double acceleration = strtod(acceleration_text, &end);
+    if (end == acceleration_text || end != payload + ws_pkt->len ||
+        !std::isfinite(acceleration) || acceleration <= 0.0) {
+        ESP_LOGW(TAG, "Invalid motor acceleration");
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    if (left_motor) {
+        locomotion.setLeftSpeedMm(speed, acceleration);
+    } else {
+        locomotion.setRightSpeedMm(speed, acceleration);
     }
     return ESP_OK;
 }
