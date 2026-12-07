@@ -286,11 +286,14 @@
             </div>
             <section class="card">
                 <h2>Joystick</h2>
-                <label class="state">Vitesse maximale (mm/s)
-                    <input id="drive_speed" type="number" min="0" step="any" value="200">
+                <label class="state">Vitesse de translation maximale (mm/s)
+                    <input id="drive_speed" type="number" min="0" step="any" value="400">
+                </label>
+                <label class="state">Vitesse de rotation maximale (rad/s)
+                    <input id="drive_angular_speed" type="number" min="0" step="any" value="4">
                 </label>
                 <label class="state">Accélération (mm/s²)
-                    <input id="drive_acceleration" type="number" min="0" step="any" value="500">
+                    <input id="drive_acceleration" type="number" min="0" step="any" value="600">
                 </label>
                 <p>Glissez pour rouler. Relâchez pour freiner.</p>
                 <div id="drive_joystick" class="dpad">
@@ -365,14 +368,11 @@
             const straightTolerance = 0.2;
             //Increase spinTolerance -> increase deadzone around left and right for rotation
             const spinTolerance = 0.2;
-            //Diagonal steering uses 15% of its previous strength
-            // Lower it so the robot goes in a straighter direction when in a quadrant
-            const steeringGain = 0.5;
             const pad = document.getElementById('drive_joystick');
             const thumb = document.getElementById('drive_thumb');
             const status = document.getElementById('drive_status');
             let pointer = null, timer;
-            let maxSpeed, acceleration, left, right, lastLeft, lastRight;
+            let maxSpeed, maxAngularSpeed, acceleration, linear, angular, lastLinear, lastAngular;
 
             function sendSpeeds() {
                 if (websocket.readyState !== WebSocket.OPEN) {
@@ -380,11 +380,10 @@
                     status.textContent = 'Le robot est déconnecté.';
                     return;
                 }
-                if (left === lastLeft && right === lastRight) return;
-                websocket.send(`set_left_speed|${left}|${acceleration}`);
-                websocket.send(`set_right_speed|${right}|${acceleration}`);
-                lastLeft = left;
-                lastRight = right;
+                if (linear === lastLinear && angular === lastAngular) return;
+                websocket.send(`drive|${linear}|${angular}|${acceleration}`);
+                lastLinear = linear;
+                lastAngular = angular;
             }
 
             function update(event) {
@@ -397,11 +396,14 @@
                 let turn = Math.abs(dx) <= Math.abs(dy) * straightTolerance ? 0 : dx / scale;
                 const forward = Math.abs(dy) <= Math.abs(dx) * spinTolerance ? 0 : -dy / scale;
                 thumb.style.translate = `${turn * radius}px ${-forward * radius}px`;
-                const speed = Math.hypot(forward, turn) < 0.08 ? 0 : maxSpeed;
-                if (forward) turn *= Math.abs(forward) * steeringGain;
-                const limit = Math.max(1, Math.abs(forward) + Math.abs(turn));
-                left = Math.trunc(speed * (forward + turn) / limit);
-                right = Math.trunc(speed * (forward - turn) / limit);
+                if (Math.hypot(forward, turn) < 0.08) {
+                    linear = angular = 0;
+                    return;
+                }
+                // Scale steering by translation and flip it when backing up.
+                if (forward) turn *= forward;
+                linear = Math.round(forward * maxSpeed);
+                angular = Math.round(-turn * maxAngularSpeed * 1000) / 1000;
             }
 
             function stop() {
@@ -411,15 +413,17 @@
                 clearInterval(timer);
                 if (pad.hasPointerCapture(released)) pad.releasePointerCapture(released);
                 thumb.style.translate = '';
-                left = right = 0;
+                linear = angular = 0;
                 if (websocket.readyState === WebSocket.OPEN) sendSpeeds();
             }
 
             pad.addEventListener('pointerdown', (event) => {
                 if (pointer !== null || event.button !== 0) return;
                 maxSpeed = document.getElementById('drive_speed').valueAsNumber;
+                maxAngularSpeed = document.getElementById('drive_angular_speed').valueAsNumber;
                 acceleration = document.getElementById('drive_acceleration').valueAsNumber;
                 if (!Number.isFinite(maxSpeed) || maxSpeed <= 0 ||
+                    !Number.isFinite(maxAngularSpeed) || maxAngularSpeed <= 0 ||
                     !Number.isFinite(acceleration) || acceleration <= 0) {
                     status.textContent = 'Vitesse et accélération positives requises.';
                     return;
@@ -429,7 +433,7 @@
                     return;
                 }
                 status.textContent = '';
-                lastLeft = lastRight = undefined;
+                lastLinear = lastAngular = undefined;
                 pointer = event.pointerId;
                 pad.setPointerCapture(pointer);
                 update(event);

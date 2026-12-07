@@ -168,6 +168,21 @@ void Locomotion::setRightSpeedMm(double speed_mm_s, double acceleration_mm_s2)
     }
 }
 
+void Locomotion::runVelocity(double linear_mm_s, double angular_rad_s, double acceleration_mm_s2)
+{
+    const double turn_mm_s = angular_rad_s * (current_wheelbase / 2.0);
+    const double left_mm_s = linear_mm_s - turn_mm_s;
+    const double right_mm_s = linear_mm_s + turn_mm_s;
+    if (!isfinite(left_mm_s) || !isfinite(right_mm_s) ||
+        !isfinite(acceleration_mm_s2) || acceleration_mm_s2 <= 0.0) {
+        ESP_LOGW("Locomotion", "Invalid velocity command");
+        return;
+    }
+
+    setLeftSpeedMm(left_mm_s, acceleration_mm_s2);
+    setRightSpeedMm(right_mm_s, acceleration_mm_s2);
+}
+
 void Locomotion::enableSteppers(bool enable)
 {
     if (enable)

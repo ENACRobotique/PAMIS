@@ -202,7 +202,7 @@ void ws_async_send_robot_pos()
 
 static esp_err_t handle_wifi_credentials(httpd_ws_frame_t* ws_pkt);
 static esp_err_t handle_teleplot_server_info(httpd_ws_frame_t* ws_pkt);
-static esp_err_t handle_motor_speed(httpd_ws_frame_t* ws_pkt, bool left_motor);
+static esp_err_t handle_drive(httpd_ws_frame_t* ws_pkt);
 static esp_err_t handle_pami_config(httpd_ws_frame_t* ws_pkt); 
 static esp_err_t handle_strat_config(httpd_ws_frame_t* ws_pkt); 
 
@@ -270,11 +270,8 @@ static esp_err_t handle_ws_req(httpd_req_t *req)
             else if (strncmp((char *)ws_pkt.payload, "en_step", ws_pkt.len) == 0) {
                 locomotion.enableSteppers(true);
             }
-            else if (strncmp(payload, "set_left_speed|", sizeof("set_left_speed|") - 1) == 0) {
-                ret = handle_motor_speed(&ws_pkt, true);
-            }
-            else if (strncmp(payload, "set_right_speed|", sizeof("set_right_speed|") - 1) == 0) {
-                ret = handle_motor_speed(&ws_pkt, false);
+            else if (strncmp(payload, "drive|", sizeof("drive|") - 1) == 0) {
+                ret = handle_drive(&ws_pkt);
             }
             else if (strncmp((char *)ws_pkt.payload, "wifi?", ws_pkt.len) == 0) {
                 httpd_queue_work(req->handle, ws_async_send_wifi_ssid, NULL);
@@ -366,33 +363,26 @@ static esp_err_t handle_teleplot_server_info(httpd_ws_frame_t* ws_pkt)
     return ESP_OK;
 }
 
-/**
- * "set_left_speed|speed|acceleration" or "set_right_speed|speed|acceleration"
- */
-static esp_err_t handle_motor_speed(httpd_ws_frame_t* ws_pkt, bool left_motor)
+// drive|linear_mm_s|angular_rad_s|acceleration_mm_s2
+static esp_err_t handle_drive(httpd_ws_frame_t* ws_pkt)
 {
     const char *payload = reinterpret_cast<const char *>(ws_pkt->payload);
-    const char *speed_text = strchr(payload, '|') + 1;
-    char *end = nullptr;
-    const double speed = strtod(speed_text, &end);
-    if (end == speed_text || *end != '|' || !std::isfinite(speed)) {
-        ESP_LOGW(TAG, "Invalid motor speed");
+    const char *field = payload + sizeof("drive|") - 1;
+    double values[3];
+    for (size_t i = 0; i < 3; ++i) {
+        char *end = nullptr;
+        values[i] = strtod(field, &end);
+        const bool valid_end = i == 2 ? end == payload + ws_pkt->len : *end == '|';
+        if (end == field || !valid_end || !std::isfinite(values[i])) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        field = end + 1;
+    }
+    if (values[2] <= 0.0) {
         return ESP_ERR_INVALID_ARG;
     }
 
-    const char *acceleration_text = end + 1;
-    const double acceleration = strtod(acceleration_text, &end);
-    if (end == acceleration_text || end != payload + ws_pkt->len ||
-        !std::isfinite(acceleration) || acceleration <= 0.0) {
-        ESP_LOGW(TAG, "Invalid motor acceleration");
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    if (left_motor) {
-        locomotion.setLeftSpeedMm(speed, acceleration);
-    } else {
-        locomotion.setRightSpeedMm(speed, acceleration);
-    }
+    locomotion.runVelocity(values[0], values[1], values[2]);
     return ESP_OK;
 }
 

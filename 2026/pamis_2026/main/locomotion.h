@@ -51,6 +51,7 @@ public:
     void enableSteppers(bool enable);
     void setLeftSpeedMm(double speed_mm_s, double acceleration_mm_s2);
     void setRightSpeedMm(double speed_mm_s, double acceleration_mm_s2);
+    void runVelocity(double linear_mm_s, double angular_rad_s, double acceleration_mm_s2);
 
     bool moving();
 
