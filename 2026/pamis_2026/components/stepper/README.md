@@ -2,8 +2,8 @@
 
 Ce composant ESP-IDF pilote un moteur pas à pas par les signaux **STEP**, **DIR**
 et **EN**. La classe [`Stepper`](include/stepper.h) utilise un GPTimer à
-1 MHz et une interruption par impulsion pour exécuter un déplacement relatif
-avec accélération, palier éventuel et décélération.
+1 MHz pour générer les impulsions STEP avec une rampe d’accélération et de
+décélération.Elle supporte des consignes de vitesse et de position.
 
 L'implémentation est dans [`stepper.cpp`](stepper.cpp), et son intégration aux
 deux moteurs du robot dans [`main/locomotion.cpp`](../../main/locomotion.cpp).
@@ -42,7 +42,7 @@ a = acc × K
 
 Le freinage utilise la même accélération `acc` que la montée en vitesse.
 
-## Calcul de la pente d'accélération
+## Calcul de la rampe en mode position
 
 ### 1. Choisir l'accélération physique
 
@@ -205,7 +205,7 @@ Les premières périodes de la récurrence, avant quantification du timer, valen
 environ 7557,91 ; 4534,75 ; 3527,02 ticks. Le temps d'accélération théorique
 est de 0,1 s ; le profil discret corrigé s'en approche sans le garantir exactement.
 
-## Utilisation
+## Utilisation en mode position
 
 Exemple avec les broches du moteur gauche du projet et un coefficient mécanique
 illustratif de 1 pas entier/mm, à remplacer par celui de la transmission :
@@ -244,7 +244,7 @@ les vitesses et les déplacements en mm. Configurer les paramètres à l'arrêt.
 | `resetAbsolute()` | Remet seulement la position comptée à zéro, sans mouvement de référencement. La remise à zéro est protégée vis-à-vis de l'ISR. |
 | `getState()` | Renvoie `DISABLED`, `IDLE`, `ACC`, `COAST` ou `DEC`. |
 | `getStepsPerMm()` | Renvoie le coefficient avant microstepping, contrairement à `ctrl.stepsPerMm`. |
-| `getSpeed()` / `getTargetSpeed()` | Renvoient tous deux la consigne en impulsions/s, convertie en `uint16_t`, pas une vitesse instantanée mesurée. |
+| `getSpeed()` / `getTargetSpeed()` | Renvoient tous deux `ctrl.v_max`, configuré par `setSpeedMm()`, en impulsions/s converties en `uint16_t`. La consigne passée à `runSpeedMm()` est enregistrée séparément sous forme de période. |
 | `getAcc()` | Renvoie `ctrl.acc`, commun à l’accélération et au freinage, en impulsions/s². |
 
 Une commande de zéro pas renvoie immédiatement `ESP_OK`, même pendant un autre
@@ -280,21 +280,38 @@ reste finie : cela ne garantit pas que le moteur physique puisse suivre un
 freinage arbitrairement court. Aucun ajustement automatique à partir d'un
 capteur d'obstacle n'est effectué par cette surcharge.
 
-## Évolution vers une commande en vitesse
+## Commande en vitesse
 
-Pour ajouter une commande en vitesse, il faudrait introduire un mode distinct du
-déplacement en position et une consigne de vitesse signée, modifiable pendant le
-mouvement. Dans ce mode, `steps_total`, `steps_done` et `n_ramp` ne détermineraient
-plus la fin : l'ISR continuerait à produire des impulsions, comparerait la période
-courante à celle de la consigne et accélérerait ou ralentirait avec la pente
-configurée jusqu'à les faire coïncider. Une consigne nulle demanderait une
-décélération jusqu'à l'arrêt ; une inversion de signe devrait d'abord atteindre
-la vitesse nulle, puis changer DIR et accélérer dans l'autre sens. La position
-comptée resterait mise à jour à chaque impulsion. Il faudrait également protéger
-la nouvelle consigne avec `control_lock`, définir la priorité entre commandes en
-position et en vitesse, et adapter `stop()`, `emergencyStop()` et l'attente de fin :
-une commande en vitesse n'a pas de fin naturelle tant qu'elle n'a pas reçu une
-consigne nulle ou une demande d'arrêt.
+Après l’initialisation et le réglage de `setStepsPerMm()`, appeler
+`setSpeedMm(speed, acc)` pour configurer l’accélération commune à la montée
+en vitesse et au freinage, en mm/s². Son argument `speed` fixe la vitesse
+maximale des déplacements en position. En mode vitesse, la consigne vient
+de `runSpeedMm(vitesse)` et peut dépasser cette valeur, dans les limites
+de période du timer.
+
+| Commande | Effet |
+| --- | --- |
+| `runSpeedMm(vitesse)` avec une valeur non nulle | Démarre ou ajuste la vitesse en mm/s. Une valeur positive sélectionne `CW`, une valeur négative `CCW`. Le moteur poursuit le mouvement tant qu’une consigne non nulle est active. |
+| Nouvelle consigne dans le même sens | Accélère ou ralentit à partir de la période courante jusqu’à la nouvelle consigne. |
+| Consigne de signe opposé | Freine dans le sens courant. Après la dernière impulsion de freinage, STEP reste bas pendant une période avant le changement de DIR et la reprise de la rampe. |
+| `runSpeedMm(0.0)` | Demande un arrêt progressif et annule une inversion en attente. À l’arrêt, la commande renvoie immédiatement `ESP_OK`. |
+| `stop()` ou `stop(distance)` | En mode vitesse, annule un redémarrage en attente et renvoie zéro. Pour déclencher le freinage depuis une vitesse non nulle, utiliser `runSpeedMm(0.0)`. |
+| `emergencyStop()` | Coupe immédiatement les impulsions et annule un redémarrage en attente. |
+
+L’interruption ajuste la période courante `ctrl.T` vers la période cible
+`ctrl.T_min`, calculée à partir de `TIMER_F / (abs(vitesse) × K)` pour une
+consigne non nulle. Elle réutilise la récurrence de la rampe en position.
+À chaque impulsion, elle met aussi à jour la position comptée. La vitesse
+est pilotée en boucle ouverte par la fréquence STEP, sans mesure de la vitesse
+réelle du moteur.
+
+Les commandes sont asynchrones. Une consigne invalide ou un coefficient
+pas/mm absent provoque `ESP_ERR_INVALID_ARG`. Pour basculer entre position et
+vitesse, attendre l’arrêt du moteur. Une commande valide de mouvement reçue
+pendant que l’autre mode est actif renvoie `ESP_ERR_NOT_SUPPORTED`.
+`waitFinishedTimeout()` attend l’arrêt complet, y compris après une demande
+de vitesse nulle. Une inversion suivie d’un redémarrage laisse le mouvement
+actif.
 
 ## Limites de l'implémentation
 
@@ -328,10 +345,9 @@ consigne nulle ou une demande d'arrêt.
   aucun délai haut explicite n'est programmé.
 - Dans le robot, les deux moteurs partagent EN sur GPIO 40 : désactiver l'un
   coupe physiquement les deux drivers, sans synchroniser leurs états logiciels.
-- La surcharge `stop(distance)` est protégée vis-à-vis de l'interruption.
-  Les autres accès aux variables `volatile` ne disposent pas d'une protection
-  générale contre les accès concurrents. Les appels de commande doivent être
-  coordonnés par l'application.
+- La mise à jour d’une consigne en cours de mouvement, les arrêts et les
+  accès à la position partagent une section critique avec l’interruption.
+  L’application doit coordonner les appels de commande et de configuration.
 
 Les équations idéales servent à comprendre et dimensionner la rampe, pas à
 garantir le profil temporel réellement émis.
