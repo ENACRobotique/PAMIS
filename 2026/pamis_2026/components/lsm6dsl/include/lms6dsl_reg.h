@@ -249,4 +249,6 @@ extern "C" {
 #define LSM6DSL_INT1_CTRL_FULL_FLAG     ((uint8_t)0x20)      /**< FIFO threshold interrupt*/
 
 
+#ifdef __cplusplus
 }
+#endif

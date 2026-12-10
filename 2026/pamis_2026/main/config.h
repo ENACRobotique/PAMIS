@@ -17,6 +17,8 @@ constexpr uint32_t ODOMETRY_PERIOD_MS = 20;
 constexpr gpio_num_t SCL = GPIO_NUM_47;
 constexpr gpio_num_t SDA = GPIO_NUM_48;
 
+constexpr gpio_num_t IMU_INT = GPIO_NUM_8;
+
 constexpr uart_port_t SAP_UART = UART_NUM_1;
 
 constexpr gpio_num_t TX1 = GPIO_NUM_17;

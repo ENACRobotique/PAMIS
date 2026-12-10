@@ -70,6 +70,7 @@ idf_component_register(
         esp_http_server
         spiffs
         esp_driver_i2c
+        lsm6dsl
     REQUIRES
         driver
         stepper
