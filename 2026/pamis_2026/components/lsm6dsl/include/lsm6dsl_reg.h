@@ -245,8 +245,14 @@ extern "C" {
 #define LSM6DSL_FIFO_CTRL5_MODE_CONTINUOUS          ((uint8_t) 0X06)
 
 #define LSM6DSL_INT1_CTRL_FTH           ((uint8_t)0x08)      /**< FIFO threshold interrupt*/
-#define LSM6DSL_INT1_CTRL_FIFO_OVR      ((uint8_t)0x10)      /**< FIFO threshold interrupt*/
-#define LSM6DSL_INT1_CTRL_FULL_FLAG     ((uint8_t)0x20)      /**< FIFO threshold interrupt*/
+#define LSM6DSL_INT1_CTRL_FIFO_OVR      ((uint8_t)0x10)      /**< FIFO overrun interrupt*/
+#define LSM6DSL_INT1_CTRL_FULL_FLAG     ((uint8_t)0x20)      /**< FIFO full flag interrupt*/
+
+/* FIFO_STATUS2 flags */
+#define LSM6DSL_FIFO_STATUS2_EMPTY      ((uint8_t)0x10)
+#define LSM6DSL_FIFO_STATUS2_FULL_SMART ((uint8_t)0x20)
+#define LSM6DSL_FIFO_STATUS2_OVR        ((uint8_t)0x40)
+#define LSM6DSL_FIFO_STATUS2_WATERM     ((uint8_t)0x80)
 
 
 #ifdef __cplusplus

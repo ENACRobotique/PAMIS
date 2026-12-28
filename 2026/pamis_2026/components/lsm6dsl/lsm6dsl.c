@@ -1,5 +1,8 @@
 #include "lsm6dsl.h"
-#include "lms6dsl_reg.h"
+#include "lsm6dsl_reg.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include <limits.h>
 
 #define LSM6_DSL_FIFO_WORD_CAPACITY 2048
 #define LSM6_DSL_WORDS_PER_SAMPLE 3
@@ -49,27 +52,30 @@ esp_err_t lsm6dsl_init(i2c_master_bus_handle_t bus, uint8_t address, gpio_num_t 
         return err;
     }
 
+    uint8_t who_am_i = 0;
+    err = lsm6dsl_read_who_am_i(&who_am_i);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (who_am_i != LSM6DSL_WHO_AM_I) {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+
   // configure IMU
 
   writeRegister(LSM6DSL_CTRL1_XL, 0x00); // disable accelerometer
-  writeRegister(LSM6DSL_CTRL2_G, LSM6DSL_SENSOR_ODR | LSM6DSL_GYRO_FS_250); // Set the gyroscope output data rate and ±250 degrees/s range.
+  writeRegister(LSM6DSL_CTRL2_G, LSM6DSL_SENSOR_ODR | LSM6DSL_GYRO_FS); // Set the gyroscope output data rate and ±500 degrees/s range.
   writeRegister(LSM6DSL_CTRL3_C, LSM6DSL_BDU_BLOCK_UPDATE | LSM6DSL_IF_INC_ENABLED); // Hold output bytes until both are read and auto-increment register addresses during burst transfers.
 
   writeRegister(LSM6DSL_FIFO_CTRL1, 60); // Set the low eight bits of the FIFO watermark to 60 words (120 bytes).
   writeRegister(LSM6DSL_FIFO_CTRL2, 0); // Clear the upper watermark bits and leave temperature and pedometer FIFO options disabled.
-  writeRegister(LSM6DSL_FIFO_CTRL3, LSM6DSL_GYRO_FIFO_CTRL3_DEC_1); // Store only gyroscope in the FIFO without decimation.      // | LSM6DSL_ACC_FIFO_CTRL3_DEC_1);
+  writeRegister(LSM6DSL_FIFO_CTRL3, LSM6DSL_GYRO_FIFO_CTRL3_DEC_1); // Store only gyroscope in the FIFO without decimation.
   writeRegister(LSM6DSL_FIFO_CTRL4, 0); // others FIFO settings
   writeRegister(LSM6DSL_FIFO_CTRL5, LSM6DSL_FIFO_ODR | LSM6DSL_FIFO_CTRL5_MODE_CONTINUOUS); // Set FIFO rate and mode
 
   writeRegister(LSM6DSL_INT1_CTRL, LSM6DSL_INT1_CTRL_FTH | LSM6DSL_INT1_CTRL_FIFO_OVR | LSM6DSL_INT1_CTRL_FULL_FLAG); // Route FIFO watermark, overrun, and full flags to the INT1 pin.
 
-  //Check FIFO and clear it if needed
-  //if(gpio_get_level(int_pin) == 1) {
-    // FIFO may be full, reset it
-  //  writeRegister(LSM6DSL_FIFO_CTRL5, LSM6DSL_FIFO_ODR | LSM6DSL_FIFO_CTRL5_MODE_BYPASS);
-  //  writeRegister(LSM6DSL_FIFO_CTRL5, LSM6DSL_FIFO_ODR | LSM6DSL_FIFO_CTRL5_MODE_CONTINUOUS);
-  //}s
-    return ESP_OK;
+    return lsm6dsl_reset_fifo();
 }
 
 esp_err_t lsm6dsl_read_who_am_i(uint8_t *id)
@@ -77,12 +83,21 @@ esp_err_t lsm6dsl_read_who_am_i(uint8_t *id)
     return read_registers(LSM6DSL_WHO_AM_I_REG, id, 1);
 }
 
+esp_err_t lsm6dsl_reset_fifo(void)
+{
+    esp_err_t err = writeRegister(LSM6DSL_FIFO_CTRL5, LSM6DSL_FIFO_ODR | LSM6DSL_FIFO_CTRL5_MODE_BYPASS);
+    if (err != ESP_OK) {
+        return err;
+    }
+    return writeRegister(LSM6DSL_FIFO_CTRL5, LSM6DSL_FIFO_ODR | LSM6DSL_FIFO_CTRL5_MODE_CONTINUOUS);
+}
+
 static int16_t decode_word(const uint8_t *data)
 {
     return (int16_t)((uint16_t)data[0] | ((uint16_t)data[1] << 8));
 }
 
-esp_err_t lsm6dsl_read_fifo(imu_data_t *samples, size_t capacity, size_t *count)
+esp_err_t lsm6dsl_read_fifo(imu_data_t *samples, size_t capacity, size_t *count, bool *overrun)
 {
 
     uint8_t data[(LSM6_DSL_MAX_SAMPLES + 1) * LSM6_DSL_BYTES_PER_SAMPLE];
@@ -92,6 +107,9 @@ esp_err_t lsm6dsl_read_fifo(imu_data_t *samples, size_t capacity, size_t *count)
         return ESP_ERR_INVALID_ARG;
     }
     *count = 0;
+    if (overrun != NULL) {
+        *overrun = false;
+    }
 
     //Checking state of the FIFO
     esp_err_t err = read_registers(LSM6DSL_FIFO_STATUS1, status, sizeof(status));
@@ -99,13 +117,17 @@ esp_err_t lsm6dsl_read_fifo(imu_data_t *samples, size_t capacity, size_t *count)
         return err;
     }
 
+    if (overrun != NULL) {
+        *overrun = (status[1] & LSM6DSL_FIFO_STATUS2_OVR) != 0;
+    }
+
     // IF FIFO_EMPTY
-    if (status[1] & 0x10) {
+    if (status[1] & LSM6DSL_FIFO_STATUS2_EMPTY) {
         return ESP_OK;
     }
 
     uint16_t nb_unread = status[0] | ((status[1] & 0x07) << 8);
-    const unsigned full_overrun = 0x20 | 0x40;
+    const unsigned full_overrun = LSM6DSL_FIFO_STATUS2_FULL_SMART | LSM6DSL_FIFO_STATUS2_OVR;
     // At 2048 words, the 11-bit count wraps to zero with both flags set.
     if (nb_unread == 0 && (status[1] & full_overrun) == full_overrun) {
         nb_unread = LSM6_DSL_FIFO_WORD_CAPACITY;
@@ -147,5 +169,85 @@ esp_err_t lsm6dsl_read_fifo(imu_data_t *samples, size_t capacity, size_t *count)
     }
 
     *count = samples_to_read;
+    return ESP_OK;
+}
+
+esp_err_t lsm6dsl_calibrate_gyro(lsm6dsl_gyro_bias_t *bias, size_t sample_count)
+{
+    if (bias == NULL || sample_count == 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    // Wait for gyroscope turn-on settling and flush any stale/transient FIFO samples.
+    vTaskDelay(pdMS_TO_TICKS(LSM6DSL_GYRO_SETTLE_TIME_MS));
+    esp_err_t err = lsm6dsl_reset_fifo();
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    int64_t sum_x = 0;
+    int64_t sum_y = 0;
+    int64_t sum_z = 0;
+    int32_t min_x = INT32_MAX, max_x = INT32_MIN;
+    int32_t min_y = INT32_MAX, max_y = INT32_MIN;
+    int32_t min_z = INT32_MAX, max_z = INT32_MIN;
+
+    const uint32_t expected_ms = (uint32_t)((double)sample_count * 1000.0 / LSM6DSL_GYRO_ODR_HZ);
+    const TickType_t timeout_ticks = pdMS_TO_TICKS(expected_ms * 2U + 500U);
+    const TickType_t start_ticks = xTaskGetTickCount();
+
+    imu_data_t samples[LSM6_DSL_MAX_SAMPLES];
+    size_t collected = 0;
+
+    while (collected < sample_count) {
+        size_t remaining = sample_count - collected;
+        size_t to_read = remaining < LSM6_DSL_MAX_SAMPLES ? remaining : LSM6_DSL_MAX_SAMPLES;
+        size_t count = 0;
+        bool overrun = false;
+
+        err = lsm6dsl_read_fifo(samples, to_read, &count, &overrun);
+        if (err != ESP_OK) {
+            return err;
+        }
+        if (overrun) {
+            return ESP_ERR_INVALID_STATE;
+        }
+
+        if (count == 0) {
+            if ((xTaskGetTickCount() - start_ticks) > timeout_ticks) {
+                return ESP_ERR_TIMEOUT;
+            }
+            vTaskDelay(pdMS_TO_TICKS(5));
+            continue;
+        }
+
+        for (size_t i = 0; i < count; ++i) {
+            const int32_t gx = samples[i].gx;
+            const int32_t gy = samples[i].gy;
+            const int32_t gz = samples[i].gz;
+
+            sum_x += gx;
+            sum_y += gy;
+            sum_z += gz;
+
+            if (gx < min_x) min_x = gx;
+            if (gx > max_x) max_x = gx;
+            if (gy < min_y) min_y = gy;
+            if (gy > max_y) max_y = gy;
+            if (gz < min_z) min_z = gz;
+            if (gz > max_z) max_z = gz;
+        }
+        collected += count;
+    }
+
+    if ((max_x - min_x) > LSM6DSL_CALIB_MAX_SPREAD_COUNTS ||
+        (max_y - min_y) > LSM6DSL_CALIB_MAX_SPREAD_COUNTS ||
+        (max_z - min_z) > LSM6DSL_CALIB_MAX_SPREAD_COUNTS) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    bias->gx = (float)((double)sum_x / (double)sample_count);
+    bias->gy = (float)((double)sum_y / (double)sample_count);
+    bias->gz = (float)((double)sum_z / (double)sample_count);
     return ESP_OK;
 }
