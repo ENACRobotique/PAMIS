@@ -13,10 +13,10 @@ namespace scs009
 
     int move(uint8_t id, uint16_t pos)
     {
-        sap_pkt_t pkt = {
-            .id = id,
-            .len = 5,
-            .instruction = SAP_WRITE};
+        sap_pkt_t pkt = {};
+        pkt.id = id;
+        pkt.len = 5;
+        pkt.instruction = SAP_WRITE;
 
         pkt.params[0] = R_GoalPosition;
         pkt.params[1] = static_cast<uint8_t>(pos >> 8);
@@ -32,10 +32,10 @@ namespace scs009
 
     int16_t readPos(uint8_t id)
     {
-        sap_pkt_t pkt = {
-            .id = id,
-            .len = 4,
-            .instruction = SAP_READ};
+        sap_pkt_t pkt = {};
+        pkt.id = id;
+        pkt.len = 4;
+        pkt.instruction = SAP_READ;
         pkt.params[0] = R_CurrentPosition;
         pkt.params[1] = 2;
 

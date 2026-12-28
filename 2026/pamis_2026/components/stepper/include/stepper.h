@@ -94,9 +94,7 @@ private:
     volatile ctrl_var_t ctrl;
     portMUX_TYPE control_lock = portMUX_INITIALIZER_UNLOCKED;
     gptimer_handle_t timer_handle;  /** timer handle */
-    gptimer_alarm_config_t alarm_cfg = {
-        .reload_count = 0
-    };
+    gptimer_alarm_config_t alarm_cfg = {};
     int64_t currentPos = 0; // absolute position, protected by control_lock
 
     SemaphoreHandle_t bsem;

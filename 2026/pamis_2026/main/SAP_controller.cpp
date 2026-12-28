@@ -11,12 +11,7 @@ sap_pkt_t pending_rcv_pkt;
 sap_pkt_t rcv_pkt;
 SemaphoreHandle_t bsem;
 
-uart_config_t uart_config = {
-    .baud_rate = 115200,
-    .data_bits = UART_DATA_8_BITS,
-    .parity = UART_PARITY_DISABLE,
-    .stop_bits = UART_STOP_BITS_1,
-    .flow_ctrl = UART_HW_FLOWCTRL_DISABLE};
+uart_config_t uart_config = {};
 
 static void sap_readerTask(void *arg);
 
@@ -25,6 +20,10 @@ esp_err_t sap_init(int baudrate)
     bsem = xSemaphoreCreateBinary();
     uart_driver_install(SAP_UART, uart_buffer_size, uart_buffer_size, 10, &uart_queue, 0);
     uart_config.baud_rate = baudrate;
+    uart_config.data_bits = UART_DATA_8_BITS;
+    uart_config.parity = UART_PARITY_DISABLE;
+    uart_config.stop_bits = UART_STOP_BITS_1;
+    uart_config.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
     esp_err_t ret = uart_param_config(SAP_UART, &uart_config);
     if (ret != ESP_OK)
     {
@@ -122,11 +121,10 @@ int check_response(sap_pkt_t *req, TickType_t timeout) {
 int sap_ping(uint8_t id)
 {
 
-    sap_pkt_t ping_pkt = {
-        .id = id,
-        .len = 2,
-        .instruction = SAP_PING,
-    };
+    sap_pkt_t ping_pkt = {};
+    ping_pkt.id = id;
+    ping_pkt.len = 2;
+    ping_pkt.instruction = SAP_PING;
 
     sap_pkt_t rcv_pkt;
     readPacket(&rcv_pkt, 0);

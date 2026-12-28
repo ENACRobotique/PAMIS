@@ -151,11 +151,10 @@ namespace sts3032{
     };
 
     int move(uint8_t id, uint16_t pos) {
-        sap_pkt_t pkt={
-            .id = id,
-            .len = 5,
-            .instruction = SAP_WRITE
-        };
+        sap_pkt_t pkt = {};
+        pkt.id = id;
+        pkt.len = 5;
+        pkt.instruction = SAP_WRITE;
         pkt.params[0] = R_GoalPosition;
         pkt.params[1] = static_cast<uint8_t>(pos);
         pkt.params[2] = static_cast<uint8_t>(pos >> 8);
@@ -177,11 +176,10 @@ namespace sts3032{
     }
 
     int setSpeed(uint8_t id, uint16_t speed) {
-        sap_pkt_t pkt={
-            .id = id,
-            .len = 5,
-            .instruction = SAP_WRITE
-        };
+        sap_pkt_t pkt = {};
+        pkt.id = id;
+        pkt.len = 5;
+        pkt.instruction = SAP_WRITE;
         pkt.params[0] = R_RunningSpeed;
         pkt.params[1] = static_cast<uint8_t>(speed);
         pkt.params[2] = static_cast<uint8_t>(speed >> 8);
@@ -193,11 +191,10 @@ namespace sts3032{
     }
 
     int16_t readPos(uint8_t id){
-        sap_pkt_t pkt = {
-            .id = id,
-            .len = 4,
-            .instruction = SAP_READ
-        };
+        sap_pkt_t pkt = {};
+        pkt.id = id;
+        pkt.len = 4;
+        pkt.instruction = SAP_READ;
         pkt.params[0] = R_CurrentPosition;
         pkt.params[1] = 2;
         sap_pkt_t rcv_pkt;
@@ -213,11 +210,10 @@ namespace sts3032{
     }
 
     uint8_t moving(uint8_t id) {
-        sap_pkt_t pkt = {
-            .id = id,
-            .len = 4,
-            .instruction = SAP_READ
-        };
+        sap_pkt_t pkt = {};
+        pkt.id = id;
+        pkt.len = 4;
+        pkt.instruction = SAP_READ;
         pkt.params[0] = R_Moving;
         pkt.params[1] = 1;
         sap_pkt_t rcv_pkt;

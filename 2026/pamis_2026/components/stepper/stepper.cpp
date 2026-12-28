@@ -94,12 +94,10 @@ void Stepper::init()
     };
     ESP_ERROR_CHECK(gpio_config(&gpio_conf));
 
-    gptimer_config_t timer_conf = {
-        .clk_src = GPTIMER_CLK_SRC_DEFAULT,
-        .direction = GPTIMER_COUNT_UP,
-        .resolution_hz = TIMER_F,
-    };
-
+    gptimer_config_t timer_conf = {};
+    timer_conf.clk_src = GPTIMER_CLK_SRC_DEFAULT;
+    timer_conf.direction = GPTIMER_COUNT_UP;
+    timer_conf.resolution_hz = TIMER_F;
     timer_conf.flags.intr_shared = false;
 
 
@@ -451,7 +449,7 @@ bool Stepper::xISR(gptimer_t *timer, const gptimer_alarm_event_data_t *data)
             currentPos--;
         }
         if (!velocity_mode) {
-            ctrl.steps_done++;
+            ctrl.steps_done = ctrl.steps_done + 1;
         }
     }
 
@@ -503,12 +501,12 @@ bool Stepper::xISR(gptimer_t *timer, const gptimer_alarm_event_data_t *data)
     {
     case ACC:
         // Use fixed-point arithmetic to retain sub-tick period changes.
-        ctrl.T -= (2 * ctrl.T) / (4 * ctrl.n + 1);
+        ctrl.T = ctrl.T - (2 * ctrl.T) / (4 * ctrl.n + 1);
         if (ctrl.T < ctrl.T_min) {
             ctrl.T = ctrl.T_min;
         }
         if (ctrl.n < (UINT32_MAX - 1U) / 4U) {
-        ctrl.n++;
+            ctrl.n = ctrl.n + 1;
         }
         break;
 
@@ -524,7 +522,7 @@ bool Stepper::xISR(gptimer_t *timer, const gptimer_alarm_event_data_t *data)
             ctrl.T = ctrl.T_min;
         }
         if (ctrl.n > 0) {
-            ctrl.n--;
+            ctrl.n = ctrl.n - 1;
         }
         break;
     }

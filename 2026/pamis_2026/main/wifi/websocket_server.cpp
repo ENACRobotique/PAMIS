@@ -1,10 +1,10 @@
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h> 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_system.h"
-#include "esp_spi_flash.h"
 #include <esp_http_server.h>
 #include "nvs_flash.h"
 #include "esp_spiffs.h"
@@ -123,7 +123,7 @@ esp_err_t get_req_robot_handler(httpd_req_t *req)
 
 static void ws_async_send_wifi_ssid(void *arg)
 {
-    httpd_ws_frame_t ws_pkt = {0};
+    httpd_ws_frame_t ws_pkt = {};
     
     char* ssid = read_string_from_nvs("sta_ssid");
     char* password = read_string_from_nvs("sta_password");
@@ -170,7 +170,7 @@ static void ws_async_send_wifi_ssid(void *arg)
 
 void ws_async_send_robot_pos()
 {
-    httpd_ws_frame_t ws_pkt = {0};
+    httpd_ws_frame_t ws_pkt = {};
 
     char buff[100];
     Position pos = locomotion.getPos();
@@ -214,7 +214,7 @@ static esp_err_t handle_ws_req(httpd_req_t *req)
         return ESP_OK;
     }
 
-    httpd_ws_frame_t ws_pkt = {0};
+    httpd_ws_frame_t ws_pkt = {};
 
     // Calling httpd_ws_recv_frame() with max_len as 0 will give actual frame size in pkt->len.
     esp_err_t ret = httpd_ws_recv_frame(req, &ws_pkt, 0);
@@ -373,7 +373,7 @@ static esp_err_t handle_drive(httpd_ws_frame_t* ws_pkt)
         char *end = nullptr;
         values[i] = strtod(field, &end);
         const bool valid_end = i == 2 ? end == payload + ws_pkt->len : *end == '|';
-        if (end == field || !valid_end || !std::isfinite(values[i])) {
+        if (end == field || !valid_end || !isfinite(values[i])) {
             return ESP_ERR_INVALID_ARG;
         }
         field = end + 1;
@@ -423,30 +423,30 @@ httpd_handle_t setup_websocket_server(void)
 {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
 
-    httpd_uri_t uri_get = {
-        .uri = "/",
-        .method = HTTP_GET,
-        .handler = get_req_handler,
-        .user_ctx = NULL};
-    
-    httpd_uri_t uri_get_low_res = {
-        .uri = "/low_res.png",
-        .method = HTTP_GET,
-        .handler = get_req_low_res_handler,
-        .user_ctx = NULL};
-    
-    httpd_uri_t uri_get_robot = {
-        .uri = "/robot.png",
-        .method = HTTP_GET,
-        .handler = get_req_robot_handler,
-        .user_ctx = NULL};
+    httpd_uri_t uri_get = {};
+    uri_get.uri = "/";
+    uri_get.method = HTTP_GET;
+    uri_get.handler = get_req_handler;
+    uri_get.user_ctx = NULL;
 
-    httpd_uri_t ws = {
-        .uri = "/ws",
-        .method = HTTP_GET,
-        .handler = handle_ws_req,
-        .user_ctx = NULL,
-        .is_websocket = true};
+    httpd_uri_t uri_get_low_res = {};
+    uri_get_low_res.uri = "/low_res.png";
+    uri_get_low_res.method = HTTP_GET;
+    uri_get_low_res.handler = get_req_low_res_handler;
+    uri_get_low_res.user_ctx = NULL;
+
+    httpd_uri_t uri_get_robot = {};
+    uri_get_robot.uri = "/robot.png";
+    uri_get_robot.method = HTTP_GET;
+    uri_get_robot.handler = get_req_robot_handler;
+    uri_get_robot.user_ctx = NULL;
+
+    httpd_uri_t ws = {};
+    ws.uri = "/ws";
+    ws.method = HTTP_GET;
+    ws.handler = handle_ws_req;
+    ws.user_ctx = NULL;
+    ws.is_websocket = true;
     
     httpd_handle_t server = NULL;
 

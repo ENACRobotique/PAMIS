@@ -41,14 +41,6 @@ uint8_t id_servo_queue;
 uint16_t strat_id;
 
 i2c_master_bus_handle_t bus_handle;
-i2c_master_bus_config_t bus_config = {
-    .i2c_port = I2C_NUM_0,
-    .sda_io_num = SDA,
-    .scl_io_num = SCL,
-    .clk_source = I2C_CLK_SRC_DEFAULT,
-    .glitch_ignore_cnt = 7,
-    .flags = {.enable_internal_pullup = false},
-};
 
 static void blinker(void *arg)
 {
@@ -89,6 +81,13 @@ extern "C" void app_main(void)
     }
 
     // setup sensors
+    i2c_master_bus_config_t bus_config = {};
+    bus_config.i2c_port = I2C_NUM_0;
+    bus_config.sda_io_num = SDA;
+    bus_config.scl_io_num = SCL;
+    bus_config.clk_source = I2C_CLK_SRC_DEFAULT;
+    bus_config.glitch_ignore_cnt = 7;
+    bus_config.flags.enable_internal_pullup = false;
     ESP_ERROR_CHECK(i2c_new_master_bus(&bus_config, &bus_handle));
     //imu_init(bus_handle);
     // radar_vl53::start(&bus_handle);
@@ -176,9 +175,9 @@ extern "C" void app_main(void)
     }
     else
     {
-        xTaskCreate(task_evitement, "evitement", configMINIMAL_STACK_SIZE + 1024, (void *)strat_id, 3, NULL);
+        xTaskCreate(task_evitement, "evitement", configMINIMAL_STACK_SIZE + 1024, (void *)(uintptr_t)strat_id, 3, NULL);
         init_map();
-        xTaskCreate(strat_pami2026, "pami strat", 20000, (void *)strat_id, 1, NULL);
+        xTaskCreate(strat_pami2026, "pami strat", 20000, (void *)(uintptr_t)strat_id, 1, NULL);
     }
 
     ESP_LOGI("Wifi", "Starting WiFi...");

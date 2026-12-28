@@ -27,57 +27,23 @@ static gpio_config_t radar_sht_conf = {
     .intr_type = GPIO_INTR_DISABLE,
 };
 
+static VL53L1_Dev_t make_radar(gpio_num_t shutdown_gpio, uint8_t addr) {
+    VL53L1_Dev_t dev = {};
+    dev.dev_config.dev_addr_length = I2C_ADDR_BIT_LEN_7;
+    dev.dev_config.device_address = 0x29;
+    dev.dev_config.scl_speed_hz = 400000;
+    dev.shutdown_gpio = shutdown_gpio;
+    dev.addr = addr;
+    dev.actif = true;
+    return dev;
+}
+
 static VL53L1_Dev_t radars[RADAR_NB] = {
-    {
-        .dev_config = {
-            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-            .device_address = 0x29,
-            .scl_speed_hz = 400000
-        },
-        .shutdown_gpio = GPIO_NUM_11,
-        .addr = 0x30,
-        .actif = true
-    },
-    {
-        .dev_config = {
-            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-            .device_address = 0x29,
-            .scl_speed_hz = 400000
-        },
-        .shutdown_gpio = GPIO_NUM_12,
-        .addr = 0x31,
-        .actif = true
-    },
-    {
-        .dev_config = {
-            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-            .device_address = 0x29,
-            .scl_speed_hz = 400000
-        },
-        .shutdown_gpio = GPIO_NUM_13,
-        .addr = 0x32,
-        .actif = true
-    },
-    {
-        .dev_config = {
-            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-            .device_address = 0x29,
-            .scl_speed_hz = 400000
-        },
-        .shutdown_gpio = GPIO_NUM_14,
-        .addr = 0x33,
-        .actif = true
-    },
-    {
-        .dev_config = {
-            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-            .device_address = 0x29,
-            .scl_speed_hz = 400000
-        },
-        .shutdown_gpio = GPIO_NUM_21,
-        .addr = 0x34,
-        .actif = true
-    }
+    make_radar(GPIO_NUM_11, 0x30),
+    make_radar(GPIO_NUM_12, 0x31),
+    make_radar(GPIO_NUM_13, 0x32),
+    make_radar(GPIO_NUM_14, 0x33),
+    make_radar(GPIO_NUM_21, 0x34),
 };
 
 static VL53L1X_ERROR init_radar(VL53L1_Dev_t* radar) {
@@ -157,7 +123,7 @@ uint16_t get_distance(uint16_t radar_nb){
         return(distances_radars[radar_nb]);
     }
     else{
-        return(1000000);
+        return UINT16_MAX;
     }
 }
 

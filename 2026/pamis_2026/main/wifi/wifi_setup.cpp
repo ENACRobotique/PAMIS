@@ -27,7 +27,7 @@ static esp_event_handler_instance_t wifi_event_handler;
 
 static EventGroupHandle_t s_wifi_event_group = NULL;
 
-nvs_handle_t nvs_config_handle = NULL;
+nvs_handle_t nvs_config_handle = 0;
 
 
 esp_err_t nvs_init() {
@@ -202,7 +202,7 @@ esp_err_t wifi_init(void)
 
 esp_err_t wifi_connect(const char* wifi_ssid, const char* wifi_password)
 {
-    wifi_config_t wifi_config = {0};
+    wifi_config_t wifi_config = {};
     wifi_config.sta.threshold.authmode = WIFI_AUTHMODE;
 
     strncpy((char*)wifi_config.sta.ssid, wifi_ssid, sizeof(wifi_config.sta.ssid));
@@ -241,14 +241,11 @@ esp_err_t wifi_create_ap(const char* ap_ssid, const char* ap_password)
     ESP_ERROR_CHECK(esp_wifi_stop());
 
     // Configuration AP
-    wifi_config_t ap_config = {
-        .ap = {
-            .ssid_len = (uint8_t)strlen(ap_ssid),
-            .channel = ESP_WIFI_AP_CHANNEL,
-            .authmode = WIFI_AUTH_WPA2_PSK,
-            .max_connection = ESP_WIFI_AP_MAXCONN,
-        }
-    };
+    wifi_config_t ap_config = {};
+    ap_config.ap.ssid_len = (uint8_t)strlen(ap_ssid);
+    ap_config.ap.channel = ESP_WIFI_AP_CHANNEL;
+    ap_config.ap.authmode = WIFI_AUTH_WPA2_PSK;
+    ap_config.ap.max_connection = ESP_WIFI_AP_MAXCONN;
     strcpy((char*)ap_config.ap.ssid, ap_ssid);
     strcpy((char*)ap_config.ap.password, ap_password);
 
